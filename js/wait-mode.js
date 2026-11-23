@@ -9,6 +9,7 @@
 import { state } from './state.js';
 import { subscribeMidiEvents, showStudioToast } from './midi-engine.js';
 import { renderWaitModeKeyTargets, flashWrongMidiKey, clearLitKeys, togglePianoTray } from './piano-keyboard.js';
+import { getActiveMeasureRange, subscribeMeasureLoopChange } from './measure-loop.js';
 
 let waitSteps = [];
 let currentStepIndex = 0;
@@ -152,6 +153,24 @@ function renderCurrentWaitStep() {
     }
 }
 
+function getWaitStepBounds() {
+    if (waitSteps.length === 0) return { startIdx: 0, endIdx: -1, hasRange: false };
+    const activeRange = getActiveMeasureRange();
+    if (!activeRange) return { startIdx: 0, endIdx: waitSteps.length - 1, hasRange: false };
+
+    let startIdx = waitSteps.findIndex(s => s.timeMs >= activeRange.startMs - 15);
+    if (startIdx < 0) startIdx = 0;
+
+    let endIdx = waitSteps.length - 1;
+    for (let i = waitSteps.length - 1; i >= startIdx; i--) {
+        if (waitSteps[i].timeMs < activeRange.endMs - 15) {
+            endIdx = i;
+            break;
+        }
+    }
+    return { startIdx, endIdx: Math.max(startIdx, endIdx), hasRange: true };
+}
+
 function handleWaitModeNoteOn(midi) {
     if (!state.isWaitMode || waitSteps.length === 0) return;
     if (advanceTimer) return; // Currently holding/transitioning between steps
@@ -172,11 +191,12 @@ function handleWaitModeNoteOn(midi) {
             advanceTimer = setTimeout(() => {
                 advanceTimer = null;
                 satisfiedPitches.clear();
+                const { startIdx, endIdx, hasRange } = getWaitStepBounds();
                 currentStepIndex++;
 
-                if (currentStepIndex >= waitSteps.length) {
-                    showStudioToast('Score completed');
-                    currentStepIndex = 0;
+                if (currentStepIndex > endIdx || currentStepIndex >= waitSteps.length) {
+                    if (!hasRange) showStudioToast('Score completed');
+                    currentStepIndex = startIdx;
                 }
                 renderCurrentWaitStep();
             }, holdMs);
@@ -191,7 +211,8 @@ export function resetWaitModeToStart() {
         clearTimeout(advanceTimer);
         advanceTimer = null;
     }
-    currentStepIndex = 0;
+    const { startIdx } = getWaitStepBounds();
+    currentStepIndex = startIdx;
     satisfiedPitches.clear();
     currentStepStartTime = null;
     if (state.isWaitMode) {
@@ -205,6 +226,8 @@ export function refreshWaitModeForNewScore(visualObj) {
         advanceTimer = null;
     }
     buildWaitSteps(visualObj);
+    const { startIdx } = getWaitStepBounds();
+    currentStepIndex = startIdx;
     if (state.isWaitMode) {
         renderCurrentWaitStep();
     }
@@ -218,6 +241,8 @@ export function toggleWaitMode(forceState) {
         clearLitKeys();
         togglePianoTray(true); // Ensure piano keyboard is visible
         buildWaitSteps(state.currentVisualObj);
+        const { startIdx } = getWaitStepBounds();
+        currentStepIndex = startIdx;
         showStudioToast('Wait Mode On');
     } else {
         showStudioToast('Wait Mode Off');
@@ -229,6 +254,12 @@ export function toggleWaitMode(forceState) {
 export function initWaitMode() {
     document.getElementById('btn-wait-mode')?.addEventListener('click', () => {
         toggleWaitMode();
+    });
+
+    subscribeMeasureLoopChange(() => {
+        if (state.isWaitMode) {
+            resetWaitModeToStart();
+        }
     });
 
     subscribeMidiEvents({

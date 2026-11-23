@@ -18,6 +18,7 @@ export const state = {
     isTimingCoach: false,   // Engraved timing accuracy marks on sheet music (default off)
     isRecordingMidi: false, // Live MIDI-to-ABC editor recording
     isSeeking: false,       // Suppresses rapid intermediate key strikes during scrubber jumps
+    measureLoop: { startMeasure: null, endMeasure: null }, // 1-based inclusive practice range
     lastFolderSyncTime: "0",
     isShuttingDown: false,
 };
@@ -25,13 +26,30 @@ export const state = {
 export function setActiveFile(fileName, tuneIndex = 0) {
     state.activeFileName = fileName;
     state.activeTuneIndex = tuneIndex;
+    state.measureLoop = { startMeasure: null, endMeasure: null };
     if (fileName) {
         state.expandedFiles.add(fileName);
     }
 }
 
+export function setMeasureLoop(startMeasure, endMeasure) {
+    if (startMeasure == null || endMeasure == null) {
+        state.measureLoop = { startMeasure: null, endMeasure: null };
+    } else {
+        const s = Math.min(startMeasure, endMeasure);
+        const e = Math.max(startMeasure, endMeasure);
+        state.measureLoop = { startMeasure: s, endMeasure: e };
+    }
+    return state.measureLoop;
+}
+
+export function clearMeasureLoop() {
+    state.measureLoop = { startMeasure: null, endMeasure: null };
+    return state.measureLoop;
+}
+
 export function setZoomLevel(level) {
-    state.zoomLevel = Math.max(0.5, Math.min(2.0, +level.toFixed(3)));
+    state.zoomLevel = Math.max(0.5, Math.min(3.0, +level.toFixed(3)));
     return state.zoomLevel;
 }
 

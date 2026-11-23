@@ -9,8 +9,125 @@ import { getLeadInSeconds, startCountdown, cancelCountdown, getIsCountingDown } 
 import { lightUpKeys, clearLitKeys } from './piano-keyboard.js';
 import { refreshWaitModeForNewScore, resetWaitModeToStart, toggleWaitMode } from './wait-mode.js';
 import { decorateAudioBar, refreshClockTotal, initProgressBarScrubber } from './audio-bar-ui.js';
-import { setupTimingCoachForScore, notifyTimingPlaybackStart, notifyTimingPlaybackEvent, notifyTimingPlaybackStop } from './timing-coach.js';
+import { setupTimingCoachForScore, notifyTimingPlaybackStart, notifyTimingPlaybackEvent, notifyTimingPlaybackStop, notifyTimingPlaybackLoopWrap } from './timing-coach.js';
 import { syncSheetZoom } from './focus-controls.js';
+import { setupMeasureLoopForScore, getActiveMeasureRange, getEventMeasureNumber } from './measure-loop.js';
+
+let rangeEndTimer = null;
+let rangeSeekLock = false;
+
+function stripAbcjsRedFills(root = document.getElementById('paper')) {
+    if (!root) return;
+    root.querySelectorAll('[fill]').forEach(el => {
+        if (el.closest('#timing-overlay-layer') || el.closest('#measure-numbers-layer') || el.closest('#measure-highlight-layer')) return;
+        const f = (el.getAttribute('fill') || '').trim().toLowerCase();
+        if (f === '#ff0000' || f === '#f00' || f === 'red' || f === 'rgb(255, 0, 0)' || f === 'rgb(255,0,0)') {
+            el.removeAttribute('fill');
+        }
+    });
+    root.querySelectorAll('[style]').forEach(el => {
+        if (el.closest('#timing-overlay-layer') || el.closest('#measure-numbers-layer') || el.closest('#measure-highlight-layer')) return;
+        const sf = (el.style.fill || '').trim().toLowerCase();
+        if (sf === '#ff0000' || sf === '#f00' || sf === 'red' || sf === 'rgb(255, 0, 0)' || sf === 'rgb(255,0,0)') {
+            el.style.fill = '';
+        }
+    });
+}
+
+function clearSelectedNotes() {
+    document.querySelectorAll('.abcjs-note_selected').forEach(el => el.classList.remove('abcjs-note_selected'));
+    stripAbcjsRedFills();
+}
+
+function attachPaperNoteToggle(paperEl) {
+    if (!paperEl || paperEl.dataset.noteToggleAttached) return;
+    paperEl.dataset.noteToggleAttached = 'true';
+
+    let noteSelectedBeforeClick = null;
+
+    const recordPreClickState = (e) => {
+        const noteEl = e.target?.closest?.('.abcjs-note, .abcjs-rest, [data-index]');
+        if (noteEl && noteEl.classList.contains('abcjs-note_selected')) {
+            noteSelectedBeforeClick = noteEl;
+        } else {
+            noteSelectedBeforeClick = null;
+        }
+    };
+
+    paperEl.addEventListener('mousedown', recordPreClickState, true);
+    paperEl.addEventListener('touchstart', recordPreClickState, { capture: true, passive: true });
+
+    paperEl.addEventListener('click', (e) => {
+        const clickedNote = e.target?.closest?.('.abcjs-note, .abcjs-rest, [data-index]');
+        const wasSameSelected = !!(clickedNote && noteSelectedBeforeClick === clickedNote);
+        noteSelectedBeforeClick = null;
+
+        setTimeout(() => {
+            if (wasSameSelected) {
+                clearSelectedNotes();
+            } else {
+                // Clean up any red fill ABCJS may have left on previously clicked or newly clicked notes
+                stripAbcjsRedFills(paperEl);
+            }
+        }, 0);
+    });
+}
+
+function clearRangeEndTimer() {
+    if (rangeEndTimer) {
+        clearTimeout(rangeEndTimer);
+        rangeEndTimer = null;
+    }
+}
+
+function isLoopEnabled() {
+    return !!document.querySelector('.abcjs-midi-loop.abcjs-pushed');
+}
+
+function seekSynthToFraction(fraction) {
+    if (!state.synthControl) return;
+    const clamped = Math.max(0, Math.min(0.999, fraction || 0));
+    try {
+        state.synthControl.seek(clamped);
+    } catch (err) {
+        try { state.synthControl.seek(clamped, 'percent'); } catch (err2) {}
+    }
+}
+
+function scheduleDeferredRangeSeek(fraction) {
+    if (rangeSeekLock) return;
+    rangeSeekLock = true;
+    setTimeout(() => {
+        rangeSeekLock = false;
+        if (state.synthControl && !state.isSeeking) {
+            seekSynthToFraction(fraction);
+        }
+    }, 0);
+}
+
+function handleMeasureRangeEnd(range) {
+    clearRangeEndTimer();
+    if (!state.synthControl || !range || rangeSeekLock) return;
+
+    clearLitKeys();
+    clearSelectedNotes();
+
+    if (isLoopEnabled()) {
+        notifyTimingPlaybackLoopWrap(range.startMs);
+        scheduleDeferredRangeSeek(range.startFraction);
+    } else {
+        rangeSeekLock = true;
+        setTimeout(() => {
+            rangeSeekLock = false;
+            if (!state.synthControl) return;
+            try { state.synthControl.pause(); } catch (err) {}
+            notifyTimingPlaybackStop(false);
+            const playBtnEl = document.querySelector('.abcjs-midi-start');
+            if (playBtnEl) playBtnEl.classList.remove('abcjs-pushed');
+            seekSynthToFraction(range.startFraction);
+        }, 0);
+    }
+}
 
 export function parseTunes(abcText) {
     if (!abcText) return [];
@@ -18,6 +135,8 @@ export function parseTunes(abcText) {
 }
 
 export function renderMusicScore(paperElementId = 'paper') {
+    clearRangeEndTimer();
+    rangeSeekLock = false;
     cancelCountdown();
     clearLitKeys();
 
@@ -34,7 +153,10 @@ export function renderMusicScore(paperElementId = 'paper') {
     }
 
     const paperEl = document.getElementById(paperElementId);
-    if (paperEl) paperEl.innerHTML = '';
+    if (paperEl) {
+        paperEl.innerHTML = '';
+        attachPaperNoteToggle(paperEl);
+    }
 
     const allTunes = parseTunes(state.fileContents[state.activeFileName] || "");
     const currentTuneAbc = allTunes[state.activeTuneIndex] || "";
@@ -54,6 +176,7 @@ export function renderMusicScore(paperElementId = 'paper') {
     } else {
         refreshWaitModeForNewScore(state.currentVisualObj);
         setupTimingCoachForScore(state.currentVisualObj);
+        setupMeasureLoopForScore(state.currentVisualObj);
     }
 
     return currentTuneAbc;
@@ -68,11 +191,45 @@ export function setupAudioController(visualObj) {
 
     const cursorControl = {
         onStart: () => {
+            clearRangeEndTimer();
+            clearSelectedNotes();
             notifyTimingPlaybackStart();
         },
         onEvent: (ev) => {
+            clearRangeEndTimer();
+            const activeRange = getActiveMeasureRange();
+            const evMeasure = getEventMeasureNumber(ev);
+            const warpInput = document.querySelector('.abcjs-midi-tempo');
+            const warpPercent = warpInput ? (parseFloat(warpInput.value) || 100) : 100;
+            const speedMultiplier = Math.max(0.1, warpPercent / 100);
+            const baseMsPerMeasure = (visualObj && typeof visualObj.millisecondsPerMeasure === 'function')
+                ? (visualObj.millisecondsPerMeasure() || 2000)
+                : 2000;
+            const msPerMeasure = baseMsPerMeasure / speedMultiplier;
+
+            let eventDurationMs = null;
+            if (ev && typeof ev.duration === 'number' && ev.duration > 0) {
+                eventDurationMs = ev.duration <= 4.0
+                    ? ev.duration * msPerMeasure
+                    : ev.duration / speedMultiplier;
+            }
+
+            if (activeRange && !state.isSeeking && evMeasure !== null) {
+                if (evMeasure < activeRange.startMeasure) {
+                    // Playhead started before the selected range (e.g. initial play or after tempo change): jump immediately
+                    scheduleDeferredRangeSeek(activeRange.startFraction);
+                    return;
+                }
+                if (evMeasure > activeRange.endMeasure) {
+                    // Playhead reached beat 1 of the measure after endMeasure:
+                    // all notes in endMeasure have finished their full musical duration.
+                    handleMeasureRangeEnd(activeRange);
+                    return;
+                }
+            }
+
             notifyTimingPlaybackEvent(ev);
-            document.querySelectorAll('.abcjs-note_selected').forEach(el => el.classList.remove('abcjs-note_selected'));
+            clearSelectedNotes();
             if (ev && ev.elements) {
                 ev.elements.forEach(noteArray => {
                     noteArray.forEach(svgNode => svgNode.classList.add('abcjs-note_selected'));
@@ -87,27 +244,6 @@ export function setupAudioController(visualObj) {
 
             // Light up piano keys with duration, warp (speed %), and re-strike support
             if (ev && ev.midiPitches && ev.midiPitches.length > 0) {
-                // Read the active tempo warp percentage (e.g. 50%, 100%, 150%)
-                const warpInput = document.querySelector('.abcjs-midi-tempo');
-                const warpPercent = warpInput ? (parseFloat(warpInput.value) || 100) : 100;
-                const speedMultiplier = Math.max(0.1, warpPercent / 100);
-
-                const baseMsPerMeasure = (visualObj && typeof visualObj.millisecondsPerMeasure === 'function') 
-                    ? visualObj.millisecondsPerMeasure() 
-                    : 2000;
-                
-                // When speed is 50%, notes last TWICE as long (/ 0.5). When 200%, HALF as long (/ 2.0).
-                const msPerMeasure = baseMsPerMeasure / speedMultiplier;
-                
-                let eventDurationMs = null;
-                if (typeof ev.duration === 'number') {
-                    if (ev.duration > 0 && ev.duration <= 4.0) {
-                        eventDurationMs = ev.duration * msPerMeasure;
-                    } else if (ev.duration > 4.0) {
-                        eventDurationMs = ev.duration / speedMultiplier;
-                    }
-                }
-
                 lightUpKeys(ev.midiPitches, {
                     msPerMeasure,
                     eventDurationMs
@@ -117,9 +253,22 @@ export function setupAudioController(visualObj) {
             }
         },
         onFinished: () => {
+            clearRangeEndTimer();
+            const activeRange = getActiveMeasureRange();
+            if (activeRange && isLoopEnabled() && state.synthControl) {
+                notifyTimingPlaybackLoopWrap(activeRange.startMs);
+                scheduleDeferredRangeSeek(activeRange.startFraction);
+                setTimeout(() => {
+                    try { state.synthControl?.play(); } catch (err) {}
+                }, 10);
+                return;
+            }
             notifyTimingPlaybackStop(false);
-            document.querySelectorAll('.abcjs-note_selected').forEach(el => el.classList.remove('abcjs-note_selected'));
+            clearSelectedNotes();
             clearLitKeys();
+            if (activeRange) {
+                scheduleDeferredRangeSeek(activeRange.startFraction);
+            }
         }
     };
 
@@ -148,18 +297,21 @@ export function setupAudioController(visualObj) {
             e.preventDefault();
             e.stopImmediatePropagation();
 
+            clearRangeEndTimer();
+            rangeSeekLock = false;
             cancelCountdown();
             notifyTimingPlaybackStop(true);
 
+            const activeRange = getActiveMeasureRange();
+            const targetFraction = activeRange ? activeRange.startFraction : 0;
+
             if (state.synthControl) {
                 try { state.synthControl.pause(); } catch (err) {}
-                try { state.synthControl.seek(0, 'percent'); } catch (err) {
-                    try { state.synthControl.seek(0); } catch (err2) {}
-                }
+                seekSynthToFraction(targetFraction);
             }
 
             clearLitKeys();
-            document.querySelectorAll('.abcjs-note_selected').forEach(el => el.classList.remove('abcjs-note_selected'));
+            clearSelectedNotes();
 
             const playBtnEl = audioControlsEl.querySelector('.abcjs-midi-start');
             if (playBtnEl) playBtnEl.classList.remove('abcjs-pushed');
@@ -185,6 +337,7 @@ export function setupAudioController(visualObj) {
         initProgressBarScrubber(audioControlsEl);
         refreshWaitModeForNewScore(visualObj);
         setupTimingCoachForScore(visualObj);
+        setupMeasureLoopForScore(visualObj);
         refreshClockTotal();
     }).catch(err => {
         console.warn('Synth setTune warning:', err);
@@ -217,7 +370,14 @@ function attachPlayLeadInHook(container) {
         const leadIn = getLeadInSeconds();
         // Only trigger countdown if the synthesizer is not currently playing and countdown > 0
         const isCurrentlyPlaying = playBtn.classList.contains('abcjs-pushed');
-        if (leadIn > 0 && !isCurrentlyPlaying) {
+        if (isCurrentlyPlaying) {
+            clearRangeEndTimer();
+            return;
+        }
+
+        clearSelectedNotes();
+
+        if (leadIn > 0) {
             // Prevent immediate play
             event.preventDefault();
             event.stopImmediatePropagation();

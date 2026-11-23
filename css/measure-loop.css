@@ -1,0 +1,70 @@
+/* ==========================================================================
+   Piano Studio - Measure-Range Practice Loop SVG Styles
+   Soft amber selection rectangles & faint clickable measure number badges.
+   ========================================================================== */
+
+.measure-loop-highlight {
+    fill: rgba(242, 184, 75, 0.16);
+    stroke: rgba(217, 155, 45, 0.58);
+    stroke-width: 1.2;
+    pointer-events: none;
+}
+
+.measure-num-btn {
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    outline: none;
+}
+
+.measure-num-hit {
+    fill: transparent;
+    stroke: none;
+}
+
+.measure-num-pill {
+    fill: transparent;
+    stroke: none !important;
+    transition: fill 0.14s ease;
+}
+
+.measure-num-text {
+    font-family: var(--font-sans, 'Figtree', -apple-system, BlinkMacSystemFont, sans-serif);
+    font-size: 9.5px;
+    font-weight: 300;
+    fill: #8a8275;
+    stroke: none !important;
+    stroke-width: 1 !important;
+    pointer-events: none;
+    transition: fill 0.14s ease;
+}
+
+/* Desktop hover affordance on unselected numbers */
+@media (hover: hover) {
+    .measure-num-btn:hover .measure-num-pill {
+        fill: rgba(242, 184, 75, 0.2);
+    }
+
+    .measure-num-btn:hover .measure-num-text {
+        fill: #3b2f1a;
+        stroke: none !important;
+    }
+}
+
+.measure-num-btn:focus-visible .measure-num-pill {
+    stroke: #d99b2d !important;
+    stroke-width: 1.1;
+}
+
+/* Selected measure number badge */
+.measure-num-btn.selected .measure-num-pill {
+    fill: #f2b84b;
+    stroke: none !important;
+}
+
+.measure-num-btn.selected .measure-num-text {
+    fill: #2b2620;
+    font-weight: 400;
+    stroke: none !important;
+}

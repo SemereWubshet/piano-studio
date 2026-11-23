@@ -8,6 +8,7 @@
  */
 
 import { state } from './state.js';
+import { getActiveMeasureRange } from './measure-loop.js';
 
 function formatTime(totalSeconds) {
     const s = Math.max(0, Math.round(totalSeconds || 0));
@@ -111,7 +112,13 @@ export function initProgressBarScrubber(container) {
 
         const rect = track.getBoundingClientRect();
         if (rect.width <= 0) return;
-        const fraction = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+        let fraction = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+
+        const activeRange = getActiveMeasureRange();
+        if (activeRange) {
+            const maxFrac = Math.max(activeRange.startFraction, activeRange.endFraction - 0.004);
+            fraction = Math.max(activeRange.startFraction, Math.min(maxFrac, fraction));
+        }
 
         // Immediately update visual indicator to eliminate any lag or jitter
         const indicator = track.querySelector('.abcjs-midi-progress-indicator');
@@ -120,9 +127,9 @@ export function initProgressBarScrubber(container) {
         }
 
         try {
-            state.synthControl.seek(fraction, 'percent');
+            state.synthControl.seek(fraction);
         } catch (err) {
-            try { state.synthControl.seek(fraction); } catch (e2) {}
+            try { state.synthControl.seek(fraction, 'percent'); } catch (e2) {}
         }
     };
 

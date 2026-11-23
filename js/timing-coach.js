@@ -18,6 +18,7 @@
 
 import { state } from './state.js';
 import { subscribeMidiEvents, showStudioToast } from './midi-engine.js';
+import { getActiveMeasureRange } from './measure-loop.js';
 
 const STORAGE_TIMING_COACH_KEY = 'piano_studio_timing_coach_enabled';
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -89,7 +90,18 @@ function startSilentTempoRunner(startStepIndex = 0) {
     lastAnchorScoreMs = startStep.timeMs;
     lastAnchorWallMs = silentRunnerStartWallMs;
 
-    for (let i = startStepIndex; i < timelineSteps.length; i++) {
+    const activeRange = getActiveMeasureRange();
+    let endStepIndex = timelineSteps.length - 1;
+    if (activeRange) {
+        for (let i = timelineSteps.length - 1; i >= startStepIndex; i--) {
+            if (timelineSteps[i].timeMs < activeRange.endMs - 15) {
+                endStepIndex = i;
+                break;
+            }
+        }
+    }
+
+    for (let i = startStepIndex; i <= endStepIndex; i++) {
         const step = timelineSteps[i];
         const delayWallMs = Math.max(0, (step.timeMs - startStep.timeMs) / speedMultiplier);
 
@@ -114,11 +126,20 @@ function startSilentTempoRunner(startStepIndex = 0) {
         silentRunnerTimers.push(timerId);
     }
 
-    // Schedule end-of-score completion
-    const lastStep = timelineSteps[timelineSteps.length - 1];
-    const totalWallMs = Math.max(400, (lastStep.timeMs - startStep.timeMs + baseBeatMs * 2) / speedMultiplier);
+    // Schedule end-of-range or end-of-score completion
+    const lastStep = timelineSteps[endStepIndex] || timelineSteps[timelineSteps.length - 1];
+    const totalWallMs = activeRange
+        ? Math.max(200, (activeRange.endMs - startStep.timeMs) / speedMultiplier)
+        : Math.max(400, (lastStep.timeMs - startStep.timeMs + baseBeatMs * 2) / speedMultiplier);
     const endTimerId = setTimeout(() => {
         if (!isSilentRunnerActive) return;
+        const currentRange = getActiveMeasureRange();
+        const isLoopOn = !!document.querySelector('.abcjs-midi-loop.abcjs-pushed');
+        if (currentRange && isLoopOn && state.isTimingCoach && !isSynthCurrentlyPlaying()) {
+            clearTimingMarks();
+            startSilentTempoRunner(startStepIndex);
+            return;
+        }
         isSilentRunnerActive = false;
         completedLastRun = true;
         document.querySelectorAll('.abcjs-note_selected').forEach(el => {
@@ -483,12 +504,22 @@ export function notifyTimingPlaybackEvent(ev) {
     isPlayingAudio = true;
     completedLastRun = false;
     if (typeof ev.milliseconds === 'number') {
-        if (ev.milliseconds < 100 && lastAnchorScoreMs > 800) {
+        if (ev.milliseconds < lastAnchorScoreMs - 200) {
             clearTimingMarks();
         }
         lastAnchorScoreMs = ev.milliseconds;
         lastAnchorWallMs = performance.now();
     }
+}
+
+/**
+ * Called by music-engine when a selected measure range loops back to its start.
+ */
+export function notifyTimingPlaybackLoopWrap(startScoreMs = 0) {
+    clearTimingMarks();
+    completedLastRun = false;
+    lastAnchorScoreMs = startScoreMs;
+    lastAnchorWallMs = performance.now();
 }
 
 /**
@@ -605,13 +636,19 @@ function handleTimingCoachNoteOn(midi) {
     if (timelineSteps.length === 0) return;
 
     // If neither synth audio playback nor the silent tempo runner is active yet,
-    // auto-start the silent tempo runner right from the first note of the score!
+    // auto-start the silent tempo runner right from the first note of the selected range (or score)!
     if (!isSynthCurrentlyPlaying() && !isSilentRunnerActive) {
         if (completedLastRun) {
             clearTimingMarks();
             completedLastRun = false;
         }
-        startSilentTempoRunner(0);
+        const activeRange = getActiveMeasureRange();
+        let startIdx = 0;
+        if (activeRange) {
+            const found = timelineSteps.findIndex(s => s.timeMs >= activeRange.startMs - 15);
+            if (found >= 0) startIdx = found;
+        }
+        startSilentTempoRunner(startIdx);
     }
 
     const now = performance.now();

@@ -6,6 +6,7 @@
  */
 
 import { state, setZoomLevel } from './state.js';
+import { clearActiveMeasureRange } from './measure-loop.js';
 
 let targetZoom = state.zoomLevel;
 let currentZoom = state.zoomLevel;
@@ -118,7 +119,7 @@ function animateZoom() {
 }
 
 function queueSmoothZoom(newTarget, focalPoint = null) {
-    const clampedTarget = Math.max(0.5, Math.min(2.0, +newTarget.toFixed(3)));
+    const clampedTarget = Math.max(0.5, Math.min(3.0, +newTarget.toFixed(3)));
     if (!zoomAnimationId || !anchorState) {
         captureScrollAnchor(focalPoint);
     } else if (focalPoint && anchorState.clientX !== null) {
@@ -292,8 +293,12 @@ export function initFocusAndZoomControls() {
 
         if (e.key === 'f' || e.key === 'F') {
             toggleFocusMode();
-        } else if (e.key === 'Escape' && state.isFocusMode) {
-            toggleFocusMode(false);
+        } else if (e.key === 'Escape') {
+            if (state.isFocusMode) {
+                toggleFocusMode(false);
+            } else {
+                clearActiveMeasureRange();
+            }
         } else if (e.key === 'e' || e.key === 'E') {
             e.preventDefault();
             document.getElementById('btn-toggle-editor')?.click();

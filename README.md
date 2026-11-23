@@ -1,20 +1,29 @@
-# Piano Studio
+<div align="center">
+  <img src="assets/logo.svg" alt="Piano Studio Logo" width="76" />
+  <h1>Piano Studio</h1>
+  <p>A lightweight piano practice studio powered by human-readable ABC notation (<code>.abc</code>).</p>
+  <p><strong>🎹 Available at <a href="https://piano.semere.dev">piano.semere.dev</a></strong></p>
+</div>
 
-A lightweight, local piano practice studio that syncs directly with your local files to provide a seamless, native-desktop experience inside a web browser. Powered by human-readable ABC notation (`.abc` files), it allows musicians to manage, edit, and practice an entire multi-song repertoire using simple plain-text files. This makes transcribing, version-controlling, and learning new piano pieces as fast and accessible as possible.
+---
 
-- **The Frontend:** Built with native browser ES modules, modular CSS, and vanilla `abcjs` via CDN for crisp SVG sheet music rendering and Web Audio MIDI synthesis.
-- **The Backend:** A tiny Python server (`launcher.py`) handles local file I/O operations, heartbeat tracking, and automatic port cleanup when tabs are closed.
-- **The OS Bridge:** A custom `piano://` protocol registered with Linux and whitelisted in Chromium allows a true one-click, zero-terminal launch directly from a browser bookmark.
+This repository contains the source code behind **[piano.semere.dev](https://piano.semere.dev)**. If you just want to practice, head straight to the website. If you're a developer or prefer running it offline with your own local `.abc` repertoire, feel free to clone the repo and run it locally using the instructions below.
+
+- **The Frontend:** Native browser ES modules, modular CSS, and vanilla `abcjs` for crisp SVG sheet music rendering and Web Audio MIDI synthesis.
+- **The Backend:** A tiny Python server (`launcher.py`) for local file I/O, live reload syncing, and automatic port cleanup when tabs are closed.
+- **The OS Bridge:** An optional `piano://` protocol for Linux + Chromium that lets you launch the local studio in one click from a bookmark.
 
 ---
 
 ## ✨ Features
 
-- 🎼 **Live ABC Sheet Music Rendering:** Automatically renders multi-tune ABC files into clean, interactive musical scores. You can edit ABC code on the fly and save changes straight back to disk with automatic file reloads.
-- 🔊 **Integrated Web Audio Playback:** Synth playback with real-time note highlighting, looping, lead-in countdown, and tempo warp.
-- 🎹 **Interactive Light-Up Piano & USB MIDI Mirror:** A full-width piano tray (C2-C7) with velocity-sensitive acoustic sound synthesis, multiple selectable piano voices (Concert Grand, Warm Upright, Rhodes EP, CP80, Synth Keyboard), toggleable Sustain Pedal, and live USB MIDI hardware mirroring.
-- 🎯 **"Wait-For-Me" Practice Mode:** Interactive sheet follower that pauses on each note or polyphonic chord until you play the exact keys on your USB MIDI keyboard. Notes light up in warm amber guidance with hold-duration tracking (holding green for full note values—including dotted rhythms—before advancing to the next note).
-- 🛑 **Smart Auto-Shutdown:** Tab-close watchdog automatically terminates the background server and frees port 8000 when you are done practicing.
+- 🎼 **Live ABC Sheet Music Rendering:** Automatically renders multi-tune ABC files into crisp, interactive SVG scores. Edit ABC code on the fly and save changes straight back to disk with automatic reloads.
+- 🔁 **Measure-Range Practice Looping:** Highlight and loop specific bars across regular playback, Timing Coach, and Wait Mode at any tempo.
+- 🔊 **Integrated Web Audio Playback:** Synth playback with real-time note highlighting, BPM tempo control, lead-in countdown, progress scrubbing, and repeat looping.
+- 🎹 **Interactive Light-Up Piano & USB MIDI Mirror:** 61-key piano tray (C2–C7) with velocity-sensitive acoustic synthesis, multiple selectable piano voices (Concert Grand, Warm Upright, Rhodes EP, CP80, Synth Keyboard), toggleable Sustain Pedal, live USB MIDI hardware mirroring, and live MIDI-to-ABC recording.
+- 🎯 **"Wait-For-Me" Practice Mode (`W`):** Interactive sheet follower that pauses on each note or polyphonic chord until you play the exact keys on your MIDI keyboard, with hold-duration tracking.
+- ⏱️ **Live Timing Coach (`T`):** Engraved timing accuracy marks directly on the staff (on-time, drifting, wrong pitch) that work both alongside audio playback and in silent tempo auto-start mode.
+- 📱 **Desktop, Compact & Mobile Ready:** Responsive layout supporting desktop, compact windows, and mobile portrait/landscape with overlay drawers and touch-friendly controls.
 
 ---
 
@@ -26,14 +35,15 @@ A lightweight, local piano practice studio that syncs directly with your local f
 | <kbd>P</kbd> | Play / Pause Audio Playback |
 | <kbd>R</kbd> | Toggle Repeat / Loop Playback |
 | <kbd>W</kbd> | Toggle "Wait-For-Me" Interactive Practice Mode |
+| <kbd>T</kbd> | Toggle Timing Coach Marks |
 | <kbd>K</kbd> | Toggle Light-Up Piano Tray |
-| <kbd>F</kbd> | Toggle Focus Mode (maximize sheet music) |
-| <kbd>Esc</kbd> | Exit Focus Mode |
-| <kbd>+</kbd> or <kbd>=</kbd> | Zoom In |
-| <kbd>-</kbd> or <kbd>_</kbd> | Zoom Out |
-| <kbd>0</kbd> | Reset Zoom to 100% |
-| <kbd>Ctrl</kbd> + Mouse Wheel | Zoom in/out smoothly over sheet music |
-| <kbd>Ctrl</kbd> + <kbd>R</kbd> | Reload browser page (standard browser behavior preserved) |
+| <kbd>F</kbd> | Toggle Fullscreen Focus Mode |
+| <kbd>S</kbd> | Toggle Sidebar |
+| <kbd>E</kbd> | Toggle ABC Score Editor |
+| <kbd>Esc</kbd> | Exit Focus Mode (or clear selected measure loop) |
+| <kbd>+</kbd> / <kbd>-</kbd> / <kbd>0</kbd> | Zoom In / Zoom Out / Reset Zoom to 100% |
+| <kbd>Ctrl</kbd> + Mouse Wheel / Pinch | Smooth zoom over sheet music |
+| <kbd>Ctrl</kbd> + <kbd>R</kbd> | Reload browser page |
 
 *(Keyboard shortcuts are automatically suppressed while typing in the ABC editor, except <kbd>Ctrl</kbd> + <kbd>Enter</kbd> to save.)*
 
@@ -45,40 +55,23 @@ Piano Studio is architected into clean, single-responsibility modules with zero 
 
 ```
 piano-studio/
-├── css/
-│   ├── variables.css      # Design tokens, theme colors (navy/gold), sizing
-│   ├── layout.css         # Main app shell, stage, and paper canvas
-│   ├── sidebar.css        # Tree navigation, folders, and tunes list
-│   ├── audio-bar.css      # Custom player bar styling, buttons, seeker track
-│   ├── editor.css         # ABC raw code drawer, MIDI status pill, recorder UI
-│   ├── focus-mode.css     # Focus mode layout overrides & floating glass controls
-│   └── piano-keyboard.css # Bottom light-up piano dock, keys, and MIDI states
-├── js/
-│   ├── state.js           # Central state store (active file, zoom, tunes, modes)
-│   ├── api.js             # HTTP communication (scores, save, heartbeat, shutdown)
-│   ├── music-engine.js    # ABCJS score rendering & synth audio controller
-│   ├── countdown.js       # Lead-in timer controller, audio metronome ticks
-│   ├── piano-keyboard.js  # 61-key piano DOM, note lighting, and tray resizing
-│   ├── piano-synth.js     # Velocity-sensitive acoustic piano Web Audio synth
-│   ├── midi-engine.js     # Web MIDI API connection, hot-plugging, event bus
-│   ├── wait-mode.js       # Interactive "Wait-For-Me" note/chord practice engine
-│   ├── midi-shortcuts.js  # Hands-free sustain pedal and edge-key controls
-│   ├── midi-recorder.js   # Live MIDI-to-ABC notation transcriber
-│   ├── sidebar.js         # Tree accordion rendering & sidebar drag resizing
-│   ├── editor.js          # Code drawer toggling, resizing, and save logic
-│   ├── focus-controls.js  # Focus mode toggles, 60fps smooth zoom math, centering
-│   └── app.js             # Main entry point and orchestrator
-├── scores/
-│   └── sample.abc         # Starter repertoire file
-├── launcher.py            # Local HTTP server, watchdog, and save endpoints
-├── launcher.html          # Lightweight trigger page for OS protocol launch
-├── index.html             # Main application shell
-└── style.css              # Master stylesheet importing css/ modules
+├── api/            # Serverless API endpoints for hosted deployment
+├── assets/         # App logo and static assets
+├── css/            # Modular component stylesheets
+├── js/             # Vanilla ES modules (rendering, synth, MIDI, practice modes)
+├── scores/         # Local .abc sheet music library
+├── launcher.py     # Local HTTP server, watchdog, and save endpoints
+├── sync.py         # Local-first score sync utility
+├── launcher.html   # Lightweight trigger page for OS protocol launch
+├── index.html      # Main application shell
+└── style.css       # Master stylesheet importing css/ modules
 ```
 
 ---
 
 ## 🚀 How to Run It
+
+> **Local vs. Online:** When running locally via `launcher.py`, all scores are editable out of the box. If you deploy your own online instance, score editing and saving can be gated behind an optional passphrase configured via environment variables.
 
 ### Method 1: The Quick Start (Terminal)
 
