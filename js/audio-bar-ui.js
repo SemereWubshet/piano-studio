@@ -9,14 +9,15 @@
 
 import { state } from './state.js';
 import { getActiveMeasureRange } from './measure-loop.js';
+import { notifyTimingTempoChange } from './timing-coach.js';
 
-function formatTime(totalSeconds) {
+export function formatTime(totalSeconds) {
     const s = Math.max(0, Math.round(totalSeconds || 0));
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
 /** Base BPM at 100% warp, computed like ABCJS does internally. */
-function getBaseBpm(visualObj) {
+export function getBaseBpm(visualObj) {
     try {
         const msPerMeasure = visualObj.millisecondsPerMeasure();
         const beats = visualObj.getBeatsPerMeasure();
@@ -70,8 +71,14 @@ function buildBpmPill(inline, visualObj) {
         if (e.key === 'Enter') bpmInput.blur();
     });
 
-    warpInput.addEventListener('input', syncFromWarp);
-    warpInput.addEventListener('change', syncFromWarp);
+    warpInput.addEventListener('input', () => {
+        syncFromWarp();
+        notifyTimingTempoChange();
+    });
+    warpInput.addEventListener('change', () => {
+        syncFromWarp();
+        notifyTimingTempoChange();
+    });
 
     syncFromWarp();
     // Insert at the very beginning of the audio controls so BPM is at the far left

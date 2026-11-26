@@ -17,3 +17,8 @@ __pycache__/
 # Environment variables
 .env
 .env.*
+
+# Local test dependencies & outputs
+node_modules/
+test-results/
+playwright-report/

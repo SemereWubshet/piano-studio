@@ -10,6 +10,7 @@ import { state } from './state.js';
 import { subscribeMidiEvents, showStudioToast } from './midi-engine.js';
 import { renderWaitModeKeyTargets, flashWrongMidiKey, clearLitKeys, togglePianoTray } from './piano-keyboard.js';
 import { getActiveMeasureRange, subscribeMeasureLoopChange } from './measure-loop.js';
+import { notifyTimingPlaybackStop } from './timing-coach.js';
 
 let waitSteps = [];
 let currentStepIndex = 0;
@@ -46,6 +47,37 @@ export function buildWaitSteps(visualObj) {
 
     if (!rawTimings || rawTimings.length === 0) return;
 
+    // Fallback: abcjs SynthController.setTune(visualObj, false) defers midiBuffer init until first play,
+    // leaving noteTimings[].midiPitches empty. Hydrate pitches from setUpAudio() so Wait Mode works immediately.
+    const hasPopulatedPitches = rawTimings.some(ev => ev && ev.midiPitches && ev.midiPitches.length > 0);
+    if (!hasPopulatedPitches && typeof visualObj.setUpAudio === 'function') {
+        try {
+            const audioData = visualObj.setUpAudio();
+            const tracks = audioData?.tracks || [];
+            const noteGroups = new Map();
+            for (const track of tracks) {
+                for (const item of track) {
+                    if (item && item.cmd === 'note' && typeof item.pitch === 'number') {
+                        const bucket = Math.round((item.start || 0) * 10000);
+                        if (!noteGroups.has(bucket)) noteGroups.set(bucket, []);
+                        noteGroups.get(bucket).push(item.pitch);
+                    }
+                }
+            }
+            const sortedBuckets = Array.from(noteGroups.keys()).sort((a, b) => a - b);
+            const eventTimings = rawTimings.filter(ev => ev && ev.type === 'event');
+            const limit = Math.min(sortedBuckets.length, eventTimings.length);
+            for (let i = 0; i < limit; i++) {
+                const pitches = noteGroups.get(sortedBuckets[i]);
+                if (pitches && pitches.length > 0) {
+                    eventTimings[i].midiPitches = pitches.map(pitch => ({ pitch }));
+                }
+            }
+        } catch (e) {
+            console.warn('Could not hydrate Wait Mode pitches from setUpAudio:', e);
+        }
+    }
+
     const baseMsPerMeasure = (visualObj && typeof visualObj.millisecondsPerMeasure === 'function')
         ? visualObj.millisecondsPerMeasure()
         : 2000;
@@ -61,7 +93,11 @@ export function buildWaitSteps(visualObj) {
 
         if (pitches.length === 0) return;
 
-        const timeMs = ev.milliseconds ?? 0;
+        if (typeof ev._baseMs !== 'number') {
+            const currentSpeed = getActiveSpeedMultiplier();
+            ev._baseMs = (ev.milliseconds ?? 0) * currentSpeed;
+        }
+        const timeMs = ev._baseMs;
         const lastStep = waitSteps[waitSteps.length - 1];
 
         // Determine step duration: duration in measures or milliseconds between events
@@ -171,6 +207,40 @@ function getWaitStepBounds() {
     return { startIdx, endIdx: Math.max(startIdx, endIdx), hasRange: true };
 }
 
+/**
+ * Finds the target pitch in `step.pitches` matched by `playedMidi`.
+ * Tier 1: Exact MIDI pitch match.
+ * Tier 2: Octave-equivalent pitch-class match (e.g. C2 or C6 matching C4/C5),
+ *         picking the closest unsatisfied target pitch in the chord.
+ */
+function findMatchingWaitTargetPitch(step, playedMidi) {
+    if (!step || !step.pitches) return null;
+
+    // Tier 1: Exact MIDI pitch match
+    if (step.pitches.has(playedMidi) && !satisfiedPitches.has(playedMidi)) {
+        return playedMidi;
+    }
+
+    // Tier 2: Pitch-class (mod 12) octave-equivalent match
+    const playedPitchClass = ((playedMidi % 12) + 12) % 12;
+    let bestTarget = null;
+    let bestDist = Infinity;
+
+    for (const targetMidi of step.pitches) {
+        if (satisfiedPitches.has(targetMidi)) continue;
+        const targetPitchClass = ((targetMidi % 12) + 12) % 12;
+        if (targetPitchClass === playedPitchClass) {
+            const dist = Math.abs(targetMidi - playedMidi);
+            if (dist < bestDist) {
+                bestDist = dist;
+                bestTarget = targetMidi;
+            }
+        }
+    }
+
+    return bestTarget;
+}
+
 function handleWaitModeNoteOn(midi) {
     if (!state.isWaitMode || waitSteps.length === 0) return;
     if (advanceTimer) return; // Currently holding/transitioning between steps
@@ -178,8 +248,10 @@ function handleWaitModeNoteOn(midi) {
     const step = waitSteps[currentStepIndex];
     if (!step) return;
 
-    if (step.pitches.has(midi)) {
-        satisfiedPitches.add(midi);
+    const matchedTarget = findMatchingWaitTargetPitch(step, midi);
+
+    if (matchedTarget !== null) {
+        satisfiedPitches.add(matchedTarget);
         renderCurrentWaitStep();
 
         // Check if all pitches in the current note/chord have been struck
@@ -238,6 +310,7 @@ export function toggleWaitMode(forceState) {
 
     if (state.isWaitMode) {
         if (state.synthControl) state.synthControl.pause();
+        notifyTimingPlaybackStop(false);
         clearLitKeys();
         togglePianoTray(true); // Ensure piano keyboard is visible
         buildWaitSteps(state.currentVisualObj);

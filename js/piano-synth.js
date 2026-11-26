@@ -12,6 +12,16 @@
 const STORAGE_VOICE_KEY = 'piano_studio_piano_voice';
 const STORAGE_SUSTAIN_KEY = 'piano_studio_sustain_enabled';
 
+function safeGetStorage(key) {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+}
+
+function safeSetStorage(key, value) {
+    if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(key, value);
+    }
+}
+
 export const PIANO_VOICES = [
     { id: 'concert_grand',   name: '🎹 Concert Grand', desc: 'Sampled acoustic concert grand' },
     { id: 'upright_warm',    name: '🏛️ Warm Upright Piano', desc: 'Intimate felt piano with woody tone' },
@@ -20,14 +30,14 @@ export const PIANO_VOICES = [
     { id: 'synth_keyboard',  name: '🎛️ Synth Keyboard', desc: 'Electronic synthesizer keys' }
 ];
 
-let currentVoiceId = localStorage.getItem(STORAGE_VOICE_KEY) || 'concert_grand';
+let currentVoiceId = safeGetStorage(STORAGE_VOICE_KEY) || 'concert_grand';
 // Migrate old voice id if stored
 if (currentVoiceId === 'steinway_sample' || currentVoiceId === 'acoustic_model') {
     currentVoiceId = 'concert_grand';
 }
 
 // Sustain pedal toggle: false by default
-let isSustainEnabled = localStorage.getItem(STORAGE_SUSTAIN_KEY) === 'true';
+let isSustainEnabled = safeGetStorage(STORAGE_SUSTAIN_KEY) === 'true';
 
 let audioCtx = null;
 let concertGrandPiano = null;
@@ -43,7 +53,7 @@ export function getIsSustainEnabled() {
 
 export function setSustainEnabled(enabled) {
     isSustainEnabled = !!enabled;
-    localStorage.setItem(STORAGE_SUSTAIN_KEY, isSustainEnabled ? 'true' : 'false');
+    safeSetStorage(STORAGE_SUSTAIN_KEY, isSustainEnabled ? 'true' : 'false');
     if (!isSustainEnabled) {
         stopAllPhysicalNotes();
     }
@@ -67,7 +77,7 @@ export function getCurrentVoiceId() {
 
 export function setPianoVoice(voiceId) {
     currentVoiceId = voiceId;
-    localStorage.setItem(STORAGE_VOICE_KEY, voiceId);
+    safeSetStorage(STORAGE_VOICE_KEY, voiceId);
 
     // Warm up sampler in background if a sampled piano was chosen
     if (voiceId === 'concert_grand' || voiceId === 'cp80_sample') {

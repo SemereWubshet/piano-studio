@@ -1,0 +1,19 @@
+{
+  "name": "piano-studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:sanity": "node tests/sanity-check.mjs",
+    "test:unit:js": "node --test tests/unit/*.test.js",
+    "test:unit:api": "node --test tests/api/*.test.js",
+    "test:unit:py": "pytest tests/python",
+    "test:unit": "npm run test:sanity && npm run test:unit:js && npm run test:unit:api && npm run test:unit:py",
+    "test:e2e": "node --test --test-concurrency=2 tests/e2e/*.spec.js",
+    "test:all": "npm run test:unit && npm run test:e2e",
+    "test": "npm run test:unit"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.65.1"
+  }
+}

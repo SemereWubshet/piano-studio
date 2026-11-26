@@ -42,8 +42,7 @@ This repository contains the source code behind **[piano.semere.dev](https://pia
 | <kbd>E</kbd> | Toggle ABC Score Editor |
 | <kbd>Esc</kbd> | Exit Focus Mode (or clear selected measure loop) |
 | <kbd>+</kbd> / <kbd>-</kbd> / <kbd>0</kbd> | Zoom In / Zoom Out / Reset Zoom to 100% |
-| <kbd>Ctrl</kbd> + Mouse Wheel / Pinch | Smooth zoom over sheet music |
-| <kbd>Ctrl</kbd> + <kbd>R</kbd> | Reload browser page |
+| <kbd>Ctrl</kbd> + Mouse Wheel / Pinch | Smooth zoom over sheet music (desktop & touchscreens) |
 
 *(Keyboard shortcuts are automatically suppressed while typing in the ABC editor, except <kbd>Ctrl</kbd> + <kbd>Enter</kbd> to save.)*
 
@@ -60,6 +59,7 @@ piano-studio/
 ├── css/            # Modular component stylesheets
 ├── js/             # Vanilla ES modules (rendering, synth, MIDI, practice modes)
 ├── scores/         # Local .abc sheet music library
+├── tests/          # Automated sanity, unit, API, Python, and browser E2E tests
 ├── launcher.py     # Local HTTP server, watchdog, and save endpoints
 ├── sync.py         # Local-first score sync utility
 ├── launcher.html   # Lightweight trigger page for OS protocol launch

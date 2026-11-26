@@ -57,7 +57,13 @@ function getActiveSpeedMultiplier() {
 function isSynthCurrentlyPlaying() {
     if (state.isWaitMode || state.isSeeking) return false;
     const playBtn = document.querySelector('.abcjs-midi-start');
-    if (playBtn && playBtn.classList.contains('abcjs-pushed')) return true;
+    if (playBtn) {
+        const active = playBtn.classList.contains('abcjs-pushed');
+        if (!active && isPlayingAudio) {
+            isPlayingAudio = false;
+        }
+        return active;
+    }
     return isPlayingAudio;
 }
 
@@ -404,7 +410,11 @@ export function setupTimingCoachForScore(visualObj) {
             });
         });
 
-        const timeMs = ev.milliseconds ?? 0;
+        if (typeof ev._baseMs !== 'number') {
+            const currentSpeed = getActiveSpeedMultiplier();
+            ev._baseMs = (ev.milliseconds ?? 0) * currentSpeed;
+        }
+        const timeMs = ev._baseMs;
         const lastStep = timelineSteps[timelineSteps.length - 1];
 
         // Merge simultaneous multi-voice events (within 15ms)
@@ -455,8 +465,28 @@ function clampYToStaffBand(y, band) {
 
 /**
  * Computes the vertical staff Y coordinate for any played MIDI pitch (including wrong notes).
+ * Folds out-of-register octave shifts (e.g. playing in C2 or C6 when score is written in C4/C5)
+ * into the active staff's written octave register so wrong-note rings appear right next to the target notes.
  */
 function computePitchYInStaff(midi, referenceStep) {
+    let effectiveMidi = midi;
+    if (referenceStep && referenceStep.pitchMap && referenceStep.pitchMap.size > 0) {
+        const targetPitches = Array.from(referenceStep.pitchMap.keys());
+        // Find the written pitch in referenceStep closest to the played midi
+        let refPitch = targetPitches[0];
+        let minDist = Math.abs(midi - refPitch);
+        for (const tp of targetPitches) {
+            const d = Math.abs(midi - tp);
+            if (d < minDist) {
+                minDist = d;
+                refPitch = tp;
+            }
+        }
+        // Shift effectiveMidi by whole octaves (±12) so it sits within ±6 semitones of refPitch
+        const octaveShift = Math.round((refPitch - midi) / 12);
+        effectiveMidi = midi + octaveShift * 12;
+    }
+
     let band = referenceStep ? referenceStep.band : (staffBands[0] || null);
     if (!band) return referenceStep ? referenceStep.y : 50;
 
@@ -464,21 +494,82 @@ function computePitchYInStaff(midi, referenceStep) {
     const systemBands = staffBands.filter(b => Math.abs(b.leftX - band.leftX) < 35 && Math.abs(b.topY - band.topY) < 130);
     if (systemBands.length >= 2) {
         systemBands.sort((a, b) => a.topY - b.topY);
-        band = (midi >= 60) ? systemBands[0] : systemBands[systemBands.length - 1];
+        band = (effectiveMidi >= 60) ? systemBands[0] : systemBands[systemBands.length - 1];
     }
 
-    const diatonic = midiToDiatonicStep(midi);
+    const diatonic = midiToDiatonicStep(effectiveMidi);
     const stepSize = band.stepSize || 3.5;
 
     let rawY;
     if (band.refDiatonic !== null && band.refY !== null) {
         rawY = band.refY - (diatonic - band.refDiatonic) * stepSize;
     } else {
-        const bottomLineStep = (midi >= 58) ? 30 : 18;
+        const bottomLineStep = (effectiveMidi >= 58) ? 30 : 18;
         rawY = band.bottomY - (diatonic - bottomLineStep) * stepSize;
     }
 
     return clampYToStaffBand(rawY, band);
+}
+
+/**
+ * Resolves a played MIDI note against a timeline step's expected pitches.
+ * Tier 1: Exact MIDI pitch match.
+ * Tier 2: Octave-equivalent pitch-class match (e.g. C2 or C6 matching written C4/C5),
+ *         picking the closest unmatched written pitch in the chord.
+ */
+function findMatchingTargetPitch(step, playedMidi) {
+    if (!step || !step.pitchMap) return null;
+
+    // Tier 1: Exact MIDI pitch match
+    if (step.pitchMap.has(playedMidi) && !step.matchedPitches.has(playedMidi)) {
+        return { targetMidi: playedMidi, isExact: true };
+    }
+
+    // Tier 2: Pitch-class (mod 12) octave-equivalent match
+    const playedPitchClass = ((playedMidi % 12) + 12) % 12;
+    let bestTarget = null;
+    let bestDist = Infinity;
+
+    for (const targetMidi of step.pitchMap.keys()) {
+        if (step.matchedPitches.has(targetMidi)) continue;
+        const targetPitchClass = ((targetMidi % 12) + 12) % 12;
+        if (targetPitchClass === playedPitchClass) {
+            const dist = Math.abs(targetMidi - playedMidi);
+            if (dist < bestDist) {
+                bestDist = dist;
+                bestTarget = targetMidi;
+            }
+        }
+    }
+
+    if (bestTarget !== null) {
+        return { targetMidi: bestTarget, isExact: false };
+    }
+    return null;
+}
+
+/**
+ * Resolves the immutable 100%-tempo base score milliseconds for an ABCJS playback event.
+ * Note: ABCJS's SynthController mutates `ev.milliseconds` in-place when tempo warp != 100%.
+ */
+function resolveEventBaseScoreMs(ev) {
+    if (!ev) return null;
+    if (typeof ev._baseMs === 'number') {
+        return ev._baseMs;
+    }
+    // Try matching by shared DOM element reference in timelineSteps
+    if (ev.elements && ev.elements.length > 0 && ev.elements[0] && ev.elements[0][0]) {
+        const firstNode = ev.elements[0][0];
+        for (const step of timelineSteps) {
+            if (step.elements && step.elements.some(arr => Array.isArray(arr) && arr.includes(firstNode))) {
+                return step.timeMs;
+            }
+        }
+    }
+    if (typeof ev.milliseconds === 'number') {
+        return ev.milliseconds * getActiveSpeedMultiplier();
+    }
+    return null;
 }
 
 /**
@@ -503,11 +594,29 @@ export function notifyTimingPlaybackEvent(ev) {
     if (isSilentRunnerActive) stopSilentTempoRunner(false);
     isPlayingAudio = true;
     completedLastRun = false;
-    if (typeof ev.milliseconds === 'number') {
-        if (ev.milliseconds < lastAnchorScoreMs - 200) {
+    const baseScoreMs = resolveEventBaseScoreMs(ev);
+    if (typeof baseScoreMs === 'number') {
+        if (baseScoreMs < lastAnchorScoreMs - 200) {
             clearTimingMarks();
         }
-        lastAnchorScoreMs = ev.milliseconds;
+        lastAnchorScoreMs = baseScoreMs;
+        lastAnchorWallMs = performance.now();
+    }
+}
+
+/**
+ * Called when the user changes the tempo (BPM pill or warp percentage input).
+ * Re-anchors the current playhead and reschedules the silent tempo runner if active.
+ */
+export function notifyTimingTempoChange() {
+    if (isSilentRunnerActive && timelineSteps.length > 0) {
+        // Find the next or current step near lastAnchorScoreMs and restart silent runner at new tempo
+        let resumeIdx = timelineSteps.findIndex(s => s.timeMs >= lastAnchorScoreMs - 15);
+        if (resumeIdx < 0) resumeIdx = 0;
+        startSilentTempoRunner(resumeIdx);
+        return;
+    }
+    if (isPlayingAudio) {
         lastAnchorWallMs = performance.now();
     }
 }
@@ -660,8 +769,10 @@ function handleTimingCoachNoteOn(midi) {
     const onTimeWindowMs = Math.max(42, Math.min(135, 0.18 * realBeatMs));  // ±18% of a beat
     const driftWindowMs = Math.max(115, Math.min(340, 0.52 * realBeatMs));  // ±52% of a beat
 
-    // Search for the closest unmatched note event with this MIDI pitch within driftWindowMs
+    // Search for the closest unmatched note event with this MIDI pitch (or octave equivalent) within driftWindowMs
     let bestStep = null;
+    let bestMatchedTargetMidi = null;
+    let bestIsExact = false;
     let bestRealDeltaMs = Infinity;
     let bestSignedScoreDelta = 0;
 
@@ -669,11 +780,18 @@ function handleTimingCoachNoteOn(midi) {
         const signedScoreDelta = currentScoreMs - step.timeMs;
         const realDeltaMs = Math.abs(signedScoreDelta) / speedMultiplier;
 
-        if (realDeltaMs <= driftWindowMs && step.pitchMap.has(midi) && !step.matchedPitches.has(midi)) {
-            if (realDeltaMs < bestRealDeltaMs) {
-                bestRealDeltaMs = realDeltaMs;
-                bestStep = step;
-                bestSignedScoreDelta = signedScoreDelta;
+        if (realDeltaMs <= driftWindowMs) {
+            const match = findMatchingTargetPitch(step, midi);
+            if (match) {
+                const isBetter = (realDeltaMs < bestRealDeltaMs - 8)
+                    || (Math.abs(realDeltaMs - bestRealDeltaMs) <= 8 && match.isExact && !bestIsExact);
+                if (isBetter) {
+                    bestRealDeltaMs = realDeltaMs;
+                    bestStep = step;
+                    bestMatchedTargetMidi = match.targetMidi;
+                    bestIsExact = match.isExact;
+                    bestSignedScoreDelta = signedScoreDelta;
+                }
             }
         }
     }
@@ -686,9 +804,9 @@ function handleTimingCoachNoteOn(midi) {
     let markBand;
     let grade; // 'on-time' | 'drift' | 'wrong'
 
-    if (bestStep) {
-        bestStep.matchedPitches.add(midi);
-        const noteInfo = bestStep.pitchMap.get(midi);
+    if (bestStep && bestMatchedTargetMidi !== null) {
+        bestStep.matchedPitches.add(bestMatchedTargetMidi);
+        const noteInfo = bestStep.pitchMap.get(bestMatchedTargetMidi);
         markBand = noteInfo.band || bestStep.band;
         markY = noteInfo.y;
 
@@ -758,6 +876,7 @@ export function toggleTimingCoach(forceState) {
         showStudioToast('Timing Mode on');
     } else {
         stopSilentTempoRunner(true);
+        isPlayingAudio = false;
         clearTimingMarks();
         showStudioToast('Timing Mode off');
     }

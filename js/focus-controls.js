@@ -144,6 +144,26 @@ export function resetZoom() {
     queueSmoothZoom(1.0);
 }
 
+export function getTouchDistance(t1, t2) {
+    return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+}
+
+export function getTouchMidpoint(t1, t2) {
+    return {
+        clientX: (t1.clientX + t2.clientX) / 2,
+        clientY: (t1.clientY + t2.clientY) / 2
+    };
+}
+
+export function computePinchZoom(startZoom, startDistance, currentDistance) {
+    const clampedStart = Math.max(0.5, Math.min(3.0, Number(startZoom) || 1.0));
+    if (!Number.isFinite(startDistance) || startDistance < 10 || !Number.isFinite(currentDistance) || currentDistance <= 0) {
+        return +clampedStart.toFixed(3);
+    }
+    const raw = clampedStart * (currentDistance / startDistance);
+    return Math.max(0.5, Math.min(3.0, +raw.toFixed(3)));
+}
+
 let focusControlsTimeout = null;
 
 export function resetFocusControlsFade() {
@@ -286,6 +306,50 @@ export function initFocusAndZoomControls() {
             queueSmoothZoom(targetZoom + delta, { clientX: e.clientX, clientY: e.clientY });
         }
     }, { passive: false });
+
+    // Mobile / touchscreen two-finger pinch-to-zoom (works in both Normal and Focus modes)
+    let pinchState = null;
+    wrapperEl?.addEventListener('touchstart', (e) => {
+        if (e.touches.length !== 2) return;
+        const dist = getTouchDistance(e.touches[0], e.touches[1]);
+        if (dist < 10) return;
+        e.preventDefault();
+        if (zoomAnimationId) {
+            cancelAnimationFrame(zoomAnimationId);
+            zoomAnimationId = null;
+        }
+        const mid = getTouchMidpoint(e.touches[0], e.touches[1]);
+        captureScrollAnchor(mid);
+        pinchState = { startDistance: dist, startZoom: currentZoom };
+        resetFocusControlsFade();
+    }, { passive: false });
+
+    wrapperEl?.addEventListener('touchmove', (e) => {
+        if (!pinchState || e.touches.length !== 2) return;
+        e.preventDefault();
+        const dist = getTouchDistance(e.touches[0], e.touches[1]);
+        const mid = getTouchMidpoint(e.touches[0], e.touches[1]);
+        const nextZoom = computePinchZoom(pinchState.startZoom, pinchState.startDistance, dist);
+        targetZoom = nextZoom;
+        currentZoom = nextZoom;
+        setZoomLevel(nextZoom);
+        if (anchorState && wrapperEl) {
+            const rect = wrapperEl.getBoundingClientRect();
+            anchorState.focalX = Math.max(0, Math.min(wrapperEl.clientWidth, mid.clientX - rect.left));
+            anchorState.focalY = Math.max(0, Math.min(wrapperEl.clientHeight, mid.clientY - rect.top));
+        }
+        applyZoom(currentZoom);
+        resetFocusControlsFade();
+    }, { passive: false });
+
+    const endPinch = (e) => {
+        if (pinchState && e.touches.length < 2) {
+            pinchState = null;
+            anchorState = null;
+        }
+    };
+    wrapperEl?.addEventListener('touchend', endPinch, { passive: true });
+    wrapperEl?.addEventListener('touchcancel', endPinch, { passive: true });
 
     // Keyboard shortcuts: F (focus), Esc (exit focus), P (play/pause), R (repeat/loop), E (editor), +/= (zoom in), - (zoom out), 0 (reset)
     window.addEventListener('keydown', (e) => {

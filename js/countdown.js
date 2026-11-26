@@ -6,7 +6,18 @@
  */
 
 const STORAGE_KEY = 'piano_studio_lead_in_seconds';
-let leadInSeconds = parseInt(localStorage.getItem(STORAGE_KEY) || '3', 10);
+
+function safeGetStorage(key) {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+}
+
+function safeSetStorage(key, value) {
+    if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(key, value);
+    }
+}
+
+let leadInSeconds = parseInt(safeGetStorage(STORAGE_KEY) || '3', 10);
 let countdownInterval = null;
 let isCountingDown = false;
 let audioCtx = null;
@@ -55,7 +66,7 @@ export function getLeadInSeconds() {
 
 export function setLeadInSeconds(seconds) {
     leadInSeconds = Math.max(0, Math.min(30, parseInt(seconds, 10) || 0));
-    localStorage.setItem(STORAGE_KEY, leadInSeconds.toString());
+    safeSetStorage(STORAGE_KEY, leadInSeconds.toString());
 }
 
 export function getIsCountingDown() {

@@ -23,13 +23,23 @@ import subprocess
 import urllib.parse
 
 SHUTDOWN_TIMER = None
-PORT = 8000
+PORT = int(os.environ.get('PIANO_STUDIO_PORT', '8000'))
+SCORES_DIR = os.environ.get('PIANO_STUDIO_SCORES_DIR', 'scores')
 LAST_HEARTBEAT = time.time()
 TIMEOUT = 600 # Seconds before notifying the user that the tab is inactive
 
+def is_valid_score_filename(filename):
+    return (
+        bool(filename)
+        and filename.endswith('.abc')
+        and '/' not in filename
+        and '\\' not in filename
+        and '..' not in filename
+    )
+
 def get_latest_mtime():
-    """Checks the 'scores' folder to see if any file was recently modified."""
-    scores_dir = 'scores'
+    """Checks the scores folder to see if any file was recently modified."""
+    scores_dir = SCORES_DIR
     if not os.path.exists(scores_dir):
         return 0
     # Check the folder itself and all files inside
@@ -49,14 +59,23 @@ def cancel_pending_shutdown():
 def execute_shutdown(server):
     print("\n🛑 Tab closed and grace period expired. Server shutting down.")
     threading.Thread(target=server.shutdown).start()
-    server.server_close()
     try:
-        httpd.server_close()
+        server.server_close()
     except Exception:
         pass
     return
 
 class PianoHandler(http.server.SimpleHTTPRequestHandler):
+    def translate_path(self, path):
+        clean_path = urllib.parse.unquote(path.split('?', 1)[0].split('#', 1)[0])
+        if clean_path == '/scores' or clean_path.startswith('/scores/'):
+            rel = clean_path[len('/scores'):].lstrip('/')
+            parts = [p for p in rel.split('/') if p and p != '.']
+            if any(p == '..' for p in parts):
+                return os.path.join(os.path.abspath(SCORES_DIR), '__invalid__')
+            return os.path.join(os.path.abspath(SCORES_DIR), *parts)
+        return super().translate_path(path)
+
     def end_headers(self):
         self.send_header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
         self.send_header('Pragma', 'no-cache')
@@ -95,7 +114,12 @@ class PianoHandler(http.server.SimpleHTTPRequestHandler):
         # Handle saving edits from the web UI!
         if self.path.startswith('/save/'):
             filename = urllib.parse.unquote(self.path[6:])
-            filepath = os.path.join('scores', filename)
+            if not is_valid_score_filename(filename):
+                self.send_response(400)
+                self.end_headers()
+                self.wfile.write(b'Invalid filename')
+                return
+            filepath = os.path.join(SCORES_DIR, filename)
             
             content_length = int(self.headers['Content-Length'])
             post_data = self.rfile.read(content_length)
@@ -114,12 +138,12 @@ class PianoHandler(http.server.SimpleHTTPRequestHandler):
 
         if self.path.startswith('/delete/'):
             filename = urllib.parse.unquote(self.path[8:])
-            if not filename.endswith('.abc') or '/' in filename or '\\' in filename or '..' in filename or filename == 'sample.abc':
+            if not is_valid_score_filename(filename) or filename == 'sample.abc':
                 self.send_response(400)
                 self.end_headers()
                 self.wfile.write(b'Invalid filename')
                 return
-            filepath = os.path.join('scores', filename)
+            filepath = os.path.join(SCORES_DIR, filename)
             try:
                 if os.path.exists(filepath):
                     os.remove(filepath)
@@ -166,30 +190,34 @@ def monitor_heartbeat(server):
             # Reset flag once the browser reconnects and sends a fresh heartbeat
             notified = False
 
-# Ensure we are running in the correct folder
-os.chdir(os.path.dirname(os.path.abspath(__file__)))
-if not os.path.exists('scores'):
-    os.makedirs('scores')
-
 class ReusableServer(socketserver.TCPServer):
     allow_reuse_address = True
 
-httpd = ReusableServer(("", PORT), PianoHandler)
-monitor = threading.Thread(target=monitor_heartbeat, args=(httpd,))
-monitor.daemon = True
-monitor.start()
+def main():
+    os.chdir(os.path.dirname(os.path.abspath(__file__)))
+    if not os.path.exists(SCORES_DIR):
+        os.makedirs(SCORES_DIR)
 
-print(f"🎹 Piano Studio is live at http://localhost:{PORT}")
-# Uncomment the following 3 lines to automatically open the browser (requires Brave browser installed)
-# try:
-#     webbrowser.get("brave-browser %s").open(f"http://localhost:{PORT}")
-# except webbrowser.Error:
-#     webbrowser.open(f"http://localhost:{PORT}", new=0)
+    port = int(os.environ.get('PIANO_STUDIO_PORT', PORT))
+    httpd = ReusableServer(("", port), PianoHandler)
+    monitor = threading.Thread(target=monitor_heartbeat, args=(httpd,))
+    monitor.daemon = True
+    monitor.start()
 
-# Keep the server running, but watch for Ctrl+C
-try:
-    httpd.serve_forever()
-except KeyboardInterrupt:
-    print("\n🛑 Ctrl+C detected! Killing ghosts and closing the piano...")
-    httpd.server_close()  # This forces the port to be freed instantly!
-    print("Goodbye!")
+    print(f"🎹 Piano Studio is live at http://localhost:{port}")
+    # Uncomment the following 3 lines to automatically open the browser (requires Brave browser installed)
+    # try:
+    #     webbrowser.get("brave-browser %s").open(f"http://localhost:{port}")
+    # except webbrowser.Error:
+    #     webbrowser.open(f"http://localhost:{port}", new=0)
+
+    # Keep the server running, but watch for Ctrl+C
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\n🛑 Ctrl+C detected! Killing ghosts and closing the piano...")
+        httpd.server_close()  # This forces the port to be freed instantly!
+        print("Goodbye!")
+
+if __name__ == "__main__":
+    main()
