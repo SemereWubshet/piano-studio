@@ -30,6 +30,8 @@ let timelineSteps = [];
 let staffBands = [];
 let placedMarks = [];
 let baseBeatMs = 500;
+let baseScoreBpm = 100;
+let lastSpeedMultiplier = 1;
 
 let isPlayingAudio = false;
 let completedLastRun = false;
@@ -48,10 +50,27 @@ function midiToDiatonicStep(midi) {
     return octave * 7 + SEMITONE_TO_DIATONIC[semitone];
 }
 
-function getActiveSpeedMultiplier() {
-    const warpInput = document.querySelector('.abcjs-midi-tempo');
-    const warpPercent = warpInput ? (parseFloat(warpInput.value) || 100) : 100;
-    return Math.max(0.1, warpPercent / 100);
+export function getActiveSpeedMultiplier() {
+    if (typeof document !== 'undefined') {
+        const bpmInput = document.querySelector('.bpm-pill input');
+        if (bpmInput) {
+            const bpm = parseFloat(bpmInput.value);
+            if (Number.isFinite(bpm) && bpm >= 10 && bpm <= 400 && baseScoreBpm > 0) {
+                return Math.max(0.1, bpm / baseScoreBpm);
+            }
+        }
+        const warpInput = document.querySelector('.abcjs-midi-tempo');
+        if (warpInput) {
+            const warpPercent = parseFloat(warpInput.value) || 100;
+            return Math.max(0.1, warpPercent / 100);
+        }
+    }
+    return 1;
+}
+
+export function computeStepDelayMs(deltaScoreMs, speedMultiplier = getActiveSpeedMultiplier()) {
+    const safeSpeed = Math.max(0.1, Number(speedMultiplier) || 1);
+    return Math.max(0, (Number(deltaScoreMs) || 0) / safeSpeed);
 }
 
 function isSynthCurrentlyPlaying() {
@@ -88,6 +107,7 @@ function startSilentTempoRunner(startStepIndex = 0) {
 
     const startStep = timelineSteps[startStepIndex] || timelineSteps[0];
     const speedMultiplier = getActiveSpeedMultiplier();
+    lastSpeedMultiplier = speedMultiplier;
 
     isSilentRunnerActive = true;
     completedLastRun = false;
@@ -109,7 +129,7 @@ function startSilentTempoRunner(startStepIndex = 0) {
 
     for (let i = startStepIndex; i <= endStepIndex; i++) {
         const step = timelineSteps[i];
-        const delayWallMs = Math.max(0, (step.timeMs - startStep.timeMs) / speedMultiplier);
+        const delayWallMs = computeStepDelayMs(step.timeMs - startStep.timeMs, speedMultiplier);
 
         const timerId = setTimeout(() => {
             if (!isSilentRunnerActive || isSynthCurrentlyPlaying() || !state.isTimingCoach) return;
@@ -335,7 +355,7 @@ export function setupTimingCoachForScore(visualObj) {
 
     if (!visualObj) return;
 
-    // 1. Compute base beat duration (at 100% tempo)
+    // 1. Compute base beat duration & base BPM (at 100% tempo)
     const baseMsPerMeasure = (typeof visualObj.millisecondsPerMeasure === 'function')
         ? visualObj.millisecondsPerMeasure()
         : 2000;
@@ -343,6 +363,9 @@ export function setupTimingCoachForScore(visualObj) {
         ? (visualObj.getBeatsPerMeasure() || 4)
         : 4;
     baseBeatMs = Math.max(120, baseMsPerMeasure / beatsPerMeasure);
+    baseScoreBpm = (baseMsPerMeasure > 0 && beatsPerMeasure > 0)
+        ? (beatsPerMeasure / baseMsPerMeasure) * 60000
+        : 100;
 
     // 2. Extract staff bands from rendered SVG
     const svg = document.querySelector('#paper svg');
@@ -350,7 +373,7 @@ export function setupTimingCoachForScore(visualObj) {
 
     // 3. Extract chronological note events
     let rawTimings = visualObj.noteTimings;
-    if ((!rawTimings || rawTimings.length === 0) && window.ABCJS && ABCJS.TimingCallbacks) {
+    if ((!rawTimings || rawTimings.length === 0) && typeof window !== 'undefined' && window.ABCJS && ABCJS.TimingCallbacks) {
         try {
             const tc = new ABCJS.TimingCallbacks(visualObj, { eventCallback: () => {} });
             rawTimings = tc.noteTimings;
@@ -360,6 +383,37 @@ export function setupTimingCoachForScore(visualObj) {
     }
 
     if (!rawTimings || rawTimings.length === 0) return;
+
+    // Fallback: abcjs SynthController.setTune(visualObj, false) defers midiBuffer init until first play,
+    // leaving noteTimings[].midiPitches empty. Hydrate pitches from setUpAudio() so Timing Coach works immediately.
+    const hasPopulatedPitches = rawTimings.some(ev => ev && ev.midiPitches && ev.midiPitches.length > 0);
+    if (!hasPopulatedPitches && typeof visualObj.setUpAudio === 'function') {
+        try {
+            const audioData = visualObj.setUpAudio();
+            const tracks = audioData?.tracks || [];
+            const noteGroups = new Map();
+            for (const track of tracks) {
+                for (const item of track) {
+                    if (item && item.cmd === 'note' && typeof item.pitch === 'number') {
+                        const bucket = Math.round((item.start || 0) * 10000);
+                        if (!noteGroups.has(bucket)) noteGroups.set(bucket, []);
+                        noteGroups.get(bucket).push(item.pitch);
+                    }
+                }
+            }
+            const sortedBuckets = Array.from(noteGroups.keys()).sort((a, b) => a - b);
+            const eventTimings = rawTimings.filter(ev => ev && ev.type === 'event');
+            const limit = Math.min(sortedBuckets.length, eventTimings.length);
+            for (let i = 0; i < limit; i++) {
+                const pitches = noteGroups.get(sortedBuckets[i]);
+                if (pitches && pitches.length > 0) {
+                    eventTimings[i].midiPitches = pitches.map(pitch => ({ pitch }));
+                }
+            }
+        } catch (e) {
+            console.warn('Could not hydrate Timing Coach pitches from setUpAudio:', e);
+        }
+    }
 
     rawTimings.forEach(ev => {
         if (!ev || !ev.midiPitches || ev.midiPitches.length === 0) return;
@@ -411,8 +465,13 @@ export function setupTimingCoachForScore(visualObj) {
         });
 
         if (typeof ev._baseMs !== 'number') {
-            const currentSpeed = getActiveSpeedMultiplier();
-            ev._baseMs = (ev.milliseconds ?? 0) * currentSpeed;
+            const synthWarped = state.synthControl?.isLoaded
+                && typeof state.synthControl.warp === 'number'
+                && state.synthControl.warp > 0
+                && state.synthControl.warp !== 100;
+            ev._baseMs = synthWarped
+                ? (ev.milliseconds ?? 0) * (state.synthControl.warp / 100)
+                : (ev.milliseconds ?? 0);
         }
         const timeMs = ev._baseMs;
         const lastStep = timelineSteps[timelineSteps.length - 1];
@@ -583,6 +642,7 @@ export function notifyTimingPlaybackStart() {
         completedLastRun = false;
     }
     isPlayingAudio = true;
+    lastSpeedMultiplier = getActiveSpeedMultiplier();
     lastAnchorWallMs = performance.now();
 }
 
@@ -591,9 +651,12 @@ export function notifyTimingPlaybackStart() {
  */
 export function notifyTimingPlaybackEvent(ev) {
     if (!ev) return;
+    // Ignore stray ABCJS onEvent callbacks fired during async setWarp/seek when Play is not active
+    if (!isSynthCurrentlyPlaying()) return;
     if (isSilentRunnerActive) stopSilentTempoRunner(false);
     isPlayingAudio = true;
     completedLastRun = false;
+    lastSpeedMultiplier = getActiveSpeedMultiplier();
     const baseScoreMs = resolveEventBaseScoreMs(ev);
     if (typeof baseScoreMs === 'number') {
         if (baseScoreMs < lastAnchorScoreMs - 200) {
@@ -609,15 +672,18 @@ export function notifyTimingPlaybackEvent(ev) {
  * Re-anchors the current playhead and reschedules the silent tempo runner if active.
  */
 export function notifyTimingTempoChange() {
+    const now = performance.now();
+    if (isSilentRunnerActive || isPlayingAudio) {
+        lastAnchorScoreMs += Math.max(0, now - lastAnchorWallMs) * lastSpeedMultiplier;
+        lastAnchorWallMs = now;
+    }
+    lastSpeedMultiplier = getActiveSpeedMultiplier();
+
     if (isSilentRunnerActive && timelineSteps.length > 0) {
         // Find the next or current step near lastAnchorScoreMs and restart silent runner at new tempo
         let resumeIdx = timelineSteps.findIndex(s => s.timeMs >= lastAnchorScoreMs - 15);
         if (resumeIdx < 0) resumeIdx = 0;
         startSilentTempoRunner(resumeIdx);
-        return;
-    }
-    if (isPlayingAudio) {
-        lastAnchorWallMs = performance.now();
     }
 }
 

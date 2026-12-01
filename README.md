@@ -20,6 +20,7 @@ This repository contains the source code behind **[piano.semere.dev](https://pia
 - 🎼 **Live ABC Sheet Music Rendering:** Automatically renders multi-tune ABC files into crisp, interactive SVG scores. Edit ABC code on the fly and save changes straight back to disk with automatic reloads.
 - 🔁 **Measure-Range Practice Looping:** Highlight and loop specific bars across regular playback, Timing Coach, and Wait Mode at any tempo.
 - 🔊 **Integrated Web Audio Playback:** Synth playback with real-time note highlighting, BPM tempo control, lead-in countdown, progress scrubbing, and repeat looping.
+- 🎧 **Audio & MIDI Export:** Export any tune, score folder, or your entire library as MP3 (192 kbps), WAV, or MIDI at custom tempos.
 - 🎹 **Interactive Light-Up Piano & USB MIDI Mirror:** 61-key piano tray (C2–C7) with velocity-sensitive acoustic synthesis, multiple selectable piano voices (Concert Grand, Warm Upright, Rhodes EP, CP80, Synth Keyboard), toggleable Sustain Pedal, live USB MIDI hardware mirroring, and live MIDI-to-ABC recording.
 - 🎯 **"Wait-For-Me" Practice Mode (`W`):** Interactive sheet follower that pauses on each note or polyphonic chord until you play the exact keys on your MIDI keyboard, with hold-duration tracking.
 - ⏱️ **Live Timing Coach (`T`):** Engraved timing accuracy marks directly on the staff (on-time, drifting, wrong pitch) that work both alongside audio playback and in silent tempo auto-start mode.

@@ -18,6 +18,7 @@ import {
 import { state } from './state.js';
 import { parseTunes } from './music-engine.js';
 import { openNewScoreFileDialog } from './sidebar.js';
+import { openExportAllMusicDialog } from './audio-export.js';
 
 const MORE_ICON_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="#2B2620" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>`;
 
@@ -258,6 +259,19 @@ export function initOwnerAndGuestControls(onScoresChanged) {
             openExportModal();
         });
 
+        const exportMusicBtn = document.createElement('button');
+        exportMusicBtn.type = 'button';
+        exportMusicBtn.textContent = 'Export music';
+        exportMusicBtn.addEventListener('click', () => {
+            closeBackupMenu();
+            document.getElementById('sidebar')?.classList.remove('mobile-open');
+            openExportAllMusicDialog({
+                scoreFiles: getExportableScoreNames(),
+                getFileContent: (name) => state.fileContents?.[name] || '',
+                parseTunes
+            });
+        });
+
         const div = document.createElement('div');
         div.className = 'menu-divider';
         const importItemBtn = document.createElement('button');
@@ -279,7 +293,7 @@ export function initOwnerAndGuestControls(onScoresChanged) {
             document.getElementById('shortcuts-dialog')?.classList.toggle('hidden');
         });
 
-        menu.append(newFileBtn, exportAllBtn, chooseExportBtn, div, importItemBtn, div2, shortcutsItemBtn);
+        menu.append(newFileBtn, exportAllBtn, chooseExportBtn, exportMusicBtn, div, importItemBtn, div2, shortcutsItemBtn);
 
         document.body.appendChild(menu);
         activeMenu = menu;

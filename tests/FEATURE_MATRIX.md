@@ -38,6 +38,9 @@ When adding or changing a feature, update its row here and keep its tests green.
 | Play / Pause & Repeat loop toggle | `P`, `R`, `.abcjs-midi-start`, `.abcjs-midi-loop` | `js/music-engine.js`, `js/audio-bar-ui.js` | `tests/e2e/audio-bar.spec.js` | Covered |
 | Progress bar click & drag seeker across Default & Mobile | `.abcjs-midi-progress-background` | `js/audio-bar-ui.js`, `css/audio-bar.css` | `tests/e2e/audio-bar.spec.js` | Covered |
 | Audio bar integrity across Default, Compact & Mobile modes | Viewport resize + play/seek/tempo | `js/audio-bar-ui.js`, `css/audio-bar.css` | `tests/e2e/audio-bar.spec.js` | Covered |
+| Tune audio export (Download song — MP3, WAV & MIDI at custom BPM) | Tune `⋮` menu → `Download song` | `js/audio-export.js`, `js/sidebar.js`, `css/sidebar.css` | `tests/unit/audio-export.test.js`, `tests/e2e/audio-export.spec.js` | Covered |
+| Score folder audio export (Export music — ZIP of MP3/WAV/MIDI songs) | Score `⋮` menu → `Export music` | `js/audio-export.js`, `js/sidebar.js`, `css/sidebar.css` | `tests/unit/audio-export.test.js`, `tests/e2e/audio-export.spec.js` | Covered |
+| Library audio export (Export music — ZIP with nested score folders) | Top `•••` menu → `Export music` | `js/audio-export.js`, `js/owner-auth.js`, `css/sidebar.css` | `tests/unit/audio-export.test.js`, `tests/e2e/audio-export.spec.js` | Covered |
 
 ---
 
@@ -72,7 +75,7 @@ When adding or changing a feature, update its row here and keep its tests green.
 | MIDI-to-ABC pitch conversion across octaves & accidentals | Live MIDI recording | `js/midi-recorder.js` | `tests/unit/midi-recorder.test.js` | Covered |
 | Wait Mode step extraction & simultaneous chord merging | `W` / `#btn-wait-mode` | `js/wait-mode.js` | `tests/unit/wait-mode.test.js` | Covered |
 | Interactive 61-key piano tray, key lighting & voice selector UI | `K`, piano keys, voice menu | `js/piano-keyboard.js`, `js/app.js` | `tests/e2e/piano-and-midi.spec.js` | Covered |
-| Wait Mode (`W`) & Timing Coach (`T`) live flows with synthetic MIDI | Synthetic MIDI / keys | `js/wait-mode.js`, `js/timing-coach.js`, `js/midi-engine.js` | `tests/e2e/piano-and-midi.spec.js` | Covered |
+| Wait Mode (`W`) & Timing Coach (`T`) live flows with synthetic MIDI & tempo scaling | Synthetic MIDI / keys / BPM pill | `js/wait-mode.js`, `js/timing-coach.js`, `js/midi-engine.js` | `tests/unit/timing-coach.test.js`, `tests/e2e/piano-and-midi.spec.js` | Covered |
 | Keyboard Shortcuts Dialog | `?` / `#btn-shortcuts` | `js/sidebar.js`, `index.html` | `tests/e2e/boot-and-scores.spec.js` | Covered |
 
 ---

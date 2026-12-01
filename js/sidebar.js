@@ -9,6 +9,7 @@ import { state, toggleExpandedFile } from './state.js';
 import { deleteScoreFile, exportSingleScoreFile, renameScoreFile, saveScoreContent } from './api.js';
 import { parseTunes } from './music-engine.js';
 import { centerSheetMusic } from './focus-controls.js';
+import { openDownloadSongDialog, openExportMusicDialog } from './audio-export.js';
 
 let refreshScoresCallback = null;
 let selectTuneCallback = null;
@@ -311,6 +312,23 @@ function handleFileOptions(fileName, btnEl, rowEl) {
             onClick: () => {
                 exportSingleScoreFile(fileName, state.fileContents[fileName] || '');
             }
+        },
+        {
+            label: 'Export music',
+            onClick: () => {
+                const tunesAbc = parseTunes(state.fileContents[fileName] || '');
+                const tunes = tunesAbc.map((abc, idx) => {
+                    const m = abc.match(/^T:\s*(.+)$/m);
+                    return {
+                        title: m ? m[1].trim() : `Song ${idx + 1}`,
+                        abc
+                    };
+                });
+                if (isOverlayMode()) {
+                    document.getElementById('sidebar')?.classList.remove('mobile-open');
+                }
+                openExportMusicDialog({ fileName, tunes });
+            }
         }
     ];
 
@@ -370,6 +388,18 @@ function handleTuneOptions(fileName, tuneIndex, currentTitle, btnEl, rowEl) {
                 await saveScoreContent(fileName, updated);
                 state.fileContents[fileName] = updated;
                 if (selectTuneCallback) selectTuneCallback(fileName, tuneIndex + 1);
+            }
+        },
+        {
+            label: 'Download song',
+            onClick: () => {
+                const tunes = parseTunes(state.fileContents[fileName] || '');
+                const tuneAbc = tunes[tuneIndex];
+                if (!tuneAbc) return;
+                if (isOverlayMode()) {
+                    document.getElementById('sidebar')?.classList.remove('mobile-open');
+                }
+                openDownloadSongDialog({ tuneTitle: currentTitle, tuneAbc });
             }
         },
         { divider: true },

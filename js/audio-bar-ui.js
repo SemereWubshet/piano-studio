@@ -67,6 +67,13 @@ function buildBpmPill(inline, visualObj) {
         syncFromWarp();
     });
 
+    bpmInput.addEventListener('input', () => {
+        const bpm = parseFloat(bpmInput.value);
+        if (Number.isFinite(bpm) && bpm >= 20 && bpm <= 300) {
+            notifyTimingTempoChange();
+        }
+    });
+
     bpmInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') bpmInput.blur();
     });
